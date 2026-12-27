@@ -1,0 +1,26 @@
+# =============================================================================
+# NetMap Realtime - Konfigurasi Perangkat MikroTik RouterOS v7
+# Salin ke devices.yaml dan sesuaikan dengan jaringan Anda.
+#
+# Autentikasi mendukung API Token (direkomendasikan) atau username/password.
+# Semua koneksi harus bersifat read-only (lihat README.md).
+# =============================================================================
+
+mikrotik:
+  - id: router-1
+    name: "Router Pusat"
+    host: 192.168.1.1
+    port: 80
+    # Pilih salah satu metode autentikasi di bawah ini:
+    # api_token: "Bearer <token-api-routeros>"
+    username: netmap
+    password: changeme
+    verify_ssl: false
+
+  - id: router-2
+    name: "Router Cabang"
+    host: 192.168.1.2
+    port: 80
+    username: netmap
+    password: changeme
+    verify_ssl: false
