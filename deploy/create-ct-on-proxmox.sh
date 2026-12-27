@@ -6,11 +6,15 @@
 #
 # Jaringan:
 #   eth0 -> vmbr1 (DHCP)          : manajemen + Cloudflare Tunnel (publik)
-#   eth1 -> <INTRA_BRIDGE>        : intra/management ke subnet 172.72.4.0/24 di PVE host
+#   eth1 -> vmbr0 (virtual switch): intra/management Layer 2 di Proxmox Host
+#
+# vmbr0 di Proxmox Host harus sudah ada sebagai virtual switch (tanpa IP di host,
+# bridge-ports none). CT terhubung ke switch ini untuk reachability ke
+# MikroTik / Proxmox host lain dalam jaringan intra.
 #
 # Contoh:
 #   CTID=200 HOSTNAME=netmap STORAGE=local-lvm \
-#     INTRA_BRIDGE=vmbr0 INTRA_IP=172.72.4.10/24 \
+#     INTRA_BRIDGE=vmbr0 INTRA_IP=dhcp \
 #     bash deploy/create-ct-on-proxmox.sh
 #
 set -euo pipefail
@@ -24,10 +28,10 @@ STORAGE="${STORAGE:-local-lvm}"
 BRIDGE="${BRIDGE:-vmbr1}"
 IP="${IP:-dhcp}"
 
-# Interface intra (subnet 172.72.4.0/24 di Proxmox Host)
-INTRA_BRIDGE="${INTRA_BRIDGE:-vmbr0}"   # bridge di PVE host yang sudah punya IP 172.72.4.1/24
-INTRA_IP="${INTRA_IP:-172.72.4.10/24}"  # IP statis CT dalam subnet intra
-INTRA_GATEWAY="${INTRA_GATEWAY:-172.72.4.1}"
+# Interface intra -> virtual switch di Proxmox Host
+INTRA_BRIDGE="${INTRA_BRIDGE:-vmbr0}"   # virtual switch (Linux Bridge, bridge-ports none)
+INTRA_IP="${INTRA_IP:-dhcp}"            # DHCP atau static sesuai jaringan intra
+INTRA_GATEWAY="${INTRA_GATEWAY:-}"      # opsional, biasanya kosong untuk switch L2 murni
 
 DNS="${DNS:-1.1.1.1 8.8.8.8}"
 MEMORY="${MEMORY:-2048}"
@@ -42,12 +46,16 @@ if pct list | awk 'NR>1{print $1}' | grep -qw "^${CTID}$"; then
 fi
 
 echo "[+] Membuat LXC CT id=${CTID} hostname=${HOSTNAME}..."
-echo "    eth0 -> bridge ${BRIDGE} (ip=${IP})"
-echo "    eth1 -> bridge ${INTRA_BRIDGE} (ip=${INTRA_IP}, gw=${INTRA_GATEWAY})"
+echo "    eth0 -> bridge ${BRIDGE} (ip=${IP})  : manajemen + Cloudflare Tunnel"
+echo "    eth1 -> bridge ${INTRA_BRIDGE} (ip=${INTRA_IP}) : intra virtual switch"
 
 NET_ARGS="--net0 name=eth0,bridge=${BRIDGE},ip=${IP}"
 if [ -n "${INTRA_BRIDGE}" ]; then
-  NET_ARGS="${NET_ARGS} --net1 name=eth1,bridge=${INTRA_BRIDGE},ip=${INTRA_IP},gw=${INTRA_GATEWAY}"
+  if [ -n "${INTRA_GATEWAY}" ]; then
+    NET_ARGS="${NET_ARGS} --net1 name=eth1,bridge=${INTRA_BRIDGE},ip=${INTRA_IP},gw=${INTRA_GATEWAY}"
+  else
+    NET_ARGS="${NET_ARGS} --net1 name=eth1,bridge=${INTRA_BRIDGE},ip=${INTRA_IP}"
+  fi
 fi
 
 pct create "${CTID}" "${TEMPLATE}" \
@@ -68,8 +76,8 @@ pct start "${CTID}"
 echo ""
 echo "============================================================"
 echo "CT ${CTID} (${HOSTNAME}) telah dibuat dan dihidupkan."
-echo "  eth0 (vmbr1/DHCP)  : manajemen + Cloudflare Tunnel"
-echo "  eth1 (${INTRA_BRIDGE}) : ${INTRA_IP} (subnet 172.72.4.0/24)"
+echo "  eth0 (vmbr1/DHCP)       : manajemen + Cloudflare Tunnel"
+echo "  eth1 (${INTRA_BRIDGE}/virtual switch) : intra Layer 2 di Proxmox Host"
 echo ""
 echo "Tunggu ~20-30 detik agar jaringan siap, lalu masuk ke CT:"
 echo ""
@@ -78,13 +86,15 @@ echo ""
 echo "Kemudian jalankan setup di dalam CT:"
 echo "  bash /opt/netmap-realtime/deploy/setup-inside-ct.sh"
 echo ""
-echo "CATATAN PVE HOST (jika bridge intra belum ada):"
-echo "  Buat/konfigurni bridge ${INTRA_BRIDGE} dengan IP 172.72.4.1/24,"
-echo "  contoh via /etc/network/interfaces atau Proxmox UI:"
+echo "CATATAN PVE HOST (virtual switch vmbr0):"
+echo "  Pastikan bridge ${INTRA_BRIDGE} sudah ada sebagai virtual switch:"
 echo "    auto ${INTRA_BRIDGE}"
 echo "    iface ${INTRA_BRIDGE} inet static"
-echo "        address 172.72.4.1/24"
+echo "        address 172.72.4.1/24        # opsional, hanya jika host perlu IP di intra"
 echo "        bridge-ports none"
 echo "        bridge-stp off"
 echo "        bridge-fd 0"
+echo ""
+echo "  Jika virtual switch murni (tanpa IP di host), gunakan bridge-ports none"
+echo "  tanpa address, atau biarkan CT dapat IP via DHCP di jaringan intra."
 echo "============================================================"

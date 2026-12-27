@@ -4,9 +4,10 @@ Frontend React Flow dijalankan pada port `3000` di dalam LXC CT.
 Cloudflare Tunnel akan memproxymu hostname publik `netmap.alineanetwork.id` 
 ke `http://localhost:3000` (LXC CT di bridge `vmbr1`, DHCP).
 
-Interface intra `eth1` terhubung ke subnet `172.72.4.0/24` di Proxmox Host
-(via bridge `vmbr0` dengan IP `172.72.4.1/24`), digunakan untuk management
-ke MikroTik / Proxmox host lainnya.
+Interface intra `eth1` terhubung ke **virtual switch** `vmbr0` di Proxmox Host
+(Linux Bridge dengan `bridge-ports none`, Layer 2 murni). Digunakan untuk
+management Layer 2 ke MikroTik / Proxmox host lain dalam jaringan intra.
+CT bisa mengambil IP via DHCP atau static sesuai jaringan intra tersebut.
 
 ## Opsi A: Token (palampat / non-interaktif, disarankan untuk CT)
 
