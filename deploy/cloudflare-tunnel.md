@@ -2,7 +2,7 @@
 
 Frontend React Flow dijalankan pada port `3000` di dalam LXC CT.  
 Cloudflare Tunnel akan memproxymu hostname publik `netmap.alineanetwork.id` 
-ke `http://localhost:3000`.
+ke `http://localhost:3000` (LXC CT di bridge `vmbr1`, DHCP).
 
 ## Opsi A: Token (palampat / non-interaktif, disarankan untuk CT)
 
