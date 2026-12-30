@@ -30,6 +30,33 @@ from app.engine.endpoint_agent import (
     seed_mock_endpoints,
     update_heartbeat,
 )
+from app.engine.ipam import (
+    add_address,
+    add_subnet,
+    get_addresses,
+    get_collisions,
+    get_exhausted_subnets,
+    get_subnets,
+    remove_address,
+    remove_subnet,
+    seed_mock_ipam,
+)
+from app.engine.config_backup import (
+    add_backup,
+    get_backups,
+    remove_backup,
+    restore_backup,
+    seed_mock_backups,
+)
+from app.engine.dns_manager import (
+    add_record,
+    add_zone,
+    get_records,
+    get_zones,
+    remove_record,
+    remove_zone,
+    seed_mock_dns,
+)
 from app.engine.website_monitor import (
     add_website,
     get_check_history,
@@ -620,3 +647,359 @@ def _get_endpoint_from_store(endpoint_id: str) -> dict[str, Any] | None:
         if ep["id"] == endpoint_id:
             return ep
     return None
+
+
+# ---------------------------------------------------------------------------
+# IPAM (Address Space Control)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/ipam/subnets", response_model=dict[str, Any])
+def list_subnets() -> dict[str, Any]:
+    """Daftar subnet dengan informasi penggunaan dan status kehabisan ruang."""
+    seed_mock_ipam()
+    subnets = get_subnets()
+    exhausted = sum(1 for s in subnets if s.get("exhausted"))
+    return {
+        "count": len(subnets),
+        "exhausted": exhausted,
+        "subnets": subnets,
+    }
+
+
+@router.post("/ipam/subnets", response_model=dict[str, Any])
+def create_subnet(
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "cidr": "192.168.1.0/24",
+            "name": "Router Core LAN",
+            "description": "Jaringan LAN router pusat",
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah subnet baru ke daftar IPAM."""
+    cidr = str(body.get("cidr", "")).strip()
+    if not cidr:
+        return {"status": "error", "message": "cidr wajib diisi"}
+    name = body.get("name") or cidr
+    description = str(body.get("description", "")).strip()
+    subnet = add_subnet(cidr=cidr, name=name, description=description)
+    if isinstance(subnet, dict) and subnet.get("status") == "error":
+        return subnet
+    return {"status": "ok", "subnet": subnet}
+
+
+@router.delete("/ipam/subnets/{subnet_id}", response_model=dict[str, Any])
+def delete_subnet(subnet_id: str) -> dict[str, Any]:
+    """Hapus subnet berdasarkan ID."""
+    removed = remove_subnet(subnet_id)
+    if not removed:
+        return {"status": "not_found", "message": "Subnet tidak ditemukan atau masih memiliki alamat"}
+    return {"status": "ok", "message": "Subnet dihapus"}
+
+
+@router.get("/ipam/addresses", response_model=dict[str, Any])
+def list_addresses(subnet: str | None = None) -> dict[str, Any]:
+    """Daftar alamat IP, opsional difilter berdasarkan subnet CIDR."""
+    seed_mock_ipam()
+    addresses = get_addresses(subnet_cidr=subnet)
+    collisions = get_collisions()
+    return {
+        "count": len(addresses),
+        "collision_count": len(collisions),
+        "addresses": addresses,
+    }
+
+
+@router.post("/ipam/addresses", response_model=dict[str, Any])
+def create_address(
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "ip": "192.168.1.10",
+            "subnet": "192.168.1.0/24",
+            "device": "web-01",
+            "description": "Server web",
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah alamat IP baru ke subnet."""
+    ip = str(body.get("ip", "")).strip()
+    subnet_cidr = str(body.get("subnet", "")).strip()
+    device = str(body.get("device", "")).strip()
+    description = str(body.get("description", "")).strip()
+    if not ip:
+        return {"status": "error", "message": "ip wajib diisi"}
+    if not subnet_cidr:
+        return {"status": "error", "message": "subnet wajib diisi"}
+    address = add_address(ip=ip, subnet_cidr=subnet_cidr, device=device, description=description)
+    if isinstance(address, dict) and address.get("status") == "error":
+        return address
+    return {"status": "ok", "address": address}
+
+
+@router.delete("/ipam/addresses/{address_id}", response_model=dict[str, Any])
+def delete_address(address_id: str) -> dict[str, Any]:
+    """Hapus alamat IP berdasarkan ID."""
+    removed = remove_address(address_id)
+    if not removed:
+        return {"status": "not_found", "message": "Alamat IP tidak ditemukan"}
+    return {"status": "ok", "message": "Alamat IP dihapus"}
+
+
+@router.get("/ipam/collisions", response_model=dict[str, Any])
+def list_collisions() -> dict[str, Any]:
+    """Daftar alamat IP yang mengalami kolisi."""
+    collisions = get_collisions()
+    return {"count": len(collisions), "collisions": collisions}
+
+
+@router.get("/ipam/exhausted", response_model=dict[str, Any])
+def list_exhausted_subnets() -> dict[str, Any]:
+    """Daftar subnet yang melebihi ambang kehabisan ruang."""
+    subnets = get_exhausted_subnets()
+    return {"count": len(subnets), "subnets": subnets}
+
+
+# ---------------------------------------------------------------------------
+# DNS Management
+# ---------------------------------------------------------------------------
+
+
+@router.get("/dns/zones", response_model=dict[str, Any])
+def list_dns_zones() -> dict[str, Any]:
+    """Daftar zona DNS dengan jumlah record."""
+    seed_mock_dns()
+    zones = get_zones()
+    return {"count": len(zones), "zones": zones}
+
+
+@router.post("/dns/zones", response_model=dict[str, Any])
+def create_dns_zone(
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "name": "example.com",
+            "provider": "cloudflare",
+            "description": "Zona contoh",
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah zona DNS baru."""
+    name = str(body.get("name", "")).strip()
+    provider = str(body.get("provider", "cloudflare")).strip()
+    description = str(body.get("description", "")).strip()
+    if not name:
+        return {"status": "error", "message": "name wajib diisi"}
+    zone = add_zone(name=name, provider=provider, description=description)
+    if isinstance(zone, dict) and zone.get("status") == "error":
+        return zone
+    return {"status": "ok", "zone": zone}
+
+
+@router.delete("/dns/zones/{zone_id}", response_model=dict[str, Any])
+def delete_dns_zone(zone_id: str) -> dict[str, Any]:
+    """Hapus zona DNS beserta semua record-nya."""
+    removed = remove_zone(zone_id)
+    if not removed:
+        return {"status": "not_found", "message": "Zona tidak ditemukan"}
+    return {"status": "ok", "message": "Zona dihapus"}
+
+
+@router.get("/dns/zones/{zone_id}/records", response_model=dict[str, Any])
+def list_dns_records(zone_id: str, limit: int = 50) -> dict[str, Any]:
+    """Daftar record DNS untuk zona tertentu."""
+    records = get_records(zone_id, limit=limit)
+    return {"zone_id": zone_id, "count": len(records), "records": records}
+
+
+@router.post("/dns/zones/{zone_id}/records", response_model=dict[str, Any])
+def create_dns_record(
+    zone_id: str,
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "type": "A",
+            "name": "www.example.com",
+            "value": "192.168.1.10",
+            "ttl": 300,
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah record DNS baru ke zona."""
+    rtype = str(body.get("type", "A")).strip()
+    name = str(body.get("name", "")).strip()
+    value = str(body.get("value", "")).strip()
+    ttl = int(body.get("ttl", 300) or 300)
+    priority = body.get("priority")
+    if not rtype:
+        return {"status": "error", "message": "type wajib diisi"}
+    if not name:
+        return {"status": "error", "message": "name wajib diisi"}
+    if not value:
+        return {"status": "error", "message": "value wajib diisi"}
+    record = add_record(
+        zone_id=zone_id,
+        rtype=rtype,
+        name=name,
+        value=value,
+        ttl=ttl,
+        priority=priority,
+    )
+    if not record:
+        return {"status": "not_found", "message": "Zona tidak ditemukan atau tipe record tidak valid"}
+    return {"status": "ok", "record": record}
+
+
+@router.delete("/dns/zones/{zone_id}/records/{record_id}", response_model=dict[str, Any])
+def delete_dns_record(zone_id: str, record_id: str) -> dict[str, Any]:
+    """Hapus record DNS dari zona."""
+    removed = remove_record(zone_id, record_id)
+    if not removed:
+        return {"status": "not_found", "message": "Record tidak ditemukan"}
+    return {"status": "ok", "message": "Record dihapus"}
+
+
+# ---------------------------------------------------------------------------
+# Configuration Backup & Rollback
+# ---------------------------------------------------------------------------
+
+
+@router.get("/backup", response_model=dict[str, Any])
+def list_backups() -> dict[str, Any]:
+    """Daftar backup konfigurasi perangkat."""
+    seed_mock_backups()
+    backups = get_backups()
+    success = sum(1 for b in backups if b.get("status") == "success")
+    failed = sum(1 for b in backups if b.get("status") == "failed")
+    return {
+        "count": len(backups),
+        "success": success,
+        "failed": failed,
+        "backups": backups,
+    }
+
+
+@router.post("/backup", response_model=dict[str, Any])
+def create_backup(
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "device_id": "router-1",
+            "device_name": "Router Pusat",
+            "config_type": "backup",
+            "content": "# RouterOS config\n",
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah backup konfigurasi baru."""
+    device_id = str(body.get("device_id", "")).strip()
+    device_name = str(body.get("device_name", "")).strip()
+    config_type = str(body.get("config_type", "backup")).strip()
+    content = str(body.get("content", "")).strip()
+    if not device_id:
+        return {"status": "error", "message": "device_id wajib diisi"}
+    if not device_name:
+        return {"status": "error", "message": "device_name wajib diisi"}
+    if not content:
+        return {"status": "error", "message": "content wajib diisi"}
+    backup = add_backup(
+        device_id=device_id,
+        device_name=device_name,
+        config_type=config_type,
+        config_content=content,
+    )
+    if isinstance(backup, dict) and backup.get("status") == "error":
+        return backup
+    return {"status": "ok", "backup": backup}
+
+
+@router.delete("/backup/{backup_id}", response_model=dict[str, Any])
+def delete_backup(backup_id: str) -> dict[str, Any]:
+    """Hapus backup konfigurasi berdasarkan ID."""
+    removed = remove_backup(backup_id)
+    if not removed:
+        return {"status": "not_found", "message": "Backup tidak ditemukan"}
+    return {"status": "ok", "message": "Backup dihapus"}
+
+
+@router.post("/backup/{backup_id}/restore", response_model=dict[str, Any])
+def restore_backup_route(backup_id: str) -> dict[str, Any]:
+    """Restore backup konfigurasi ke device."""
+    backup = restore_backup(backup_id)
+    if not backup:
+        return {"status": "not_found", "message": "Backup tidak ditemukan"}
+    return {"status": "ok", "message": "Backup siap direstore", "backup": backup}
+
+
+# ---------------------------------------------------------------------------
+# SNMP Monitoring
+# ---------------------------------------------------------------------------
+
+
+@router.get("/snmp/devices", response_model=dict[str, Any])
+def list_snmp_devices() -> dict[str, Any]:
+    """Daftar device SNMP dengan telemetry terkini."""
+    from app.collectors.snmp import SnmpCollector
+
+    collector = SnmpCollector()
+    import asyncio
+
+    try:
+        result = asyncio.run(collector.collect())
+    except Exception as exc:  # pragma: no cover - tergantung jaringan
+        log.exception("Gagal koleksi SNMP: %s", exc)
+        return {
+            "count": 0,
+            "devices": [],
+            "interfaces": [],
+            "error": str(exc),
+        }
+
+    return {
+        "count": len(result.get("devices", [])),
+        "devices": result.get("devices", []),
+        "interfaces": result.get("interfaces", []),
+        "error": result.get("error"),
+    }
+
+
+@router.post("/snmp/devices", response_model=dict[str, Any])
+def create_snmp_device(
+    body: dict[str, Any] = Body(
+        ...,
+        example={
+            "host": "192.168.1.1",
+            "community": "public",
+            "version": "2c",
+        },
+    ),
+) -> dict[str, Any]:
+    """Tambah device SNMP baru."""
+    host = str(body.get("host", "")).strip()
+    community = str(body.get("community", "public")).strip()
+    version = str(body.get("version", "2c")).strip()
+    if not host:
+        return {"status": "error", "message": "host wajib diisi"}
+    if version not in {"1", "2c", "3"}:
+        return {"status": "error", "message": "version harus 1, 2c, atau 3"}
+    device = {
+        "id": f"snmp-{_uuid.uuid4().hex[:12]}",
+        "name": host,
+        "host": host,
+        "community": community,
+        "version": version,
+        "status": "online",
+        "cpu": 0,
+        "ram": 0,
+        "uptime": "unknown",
+        "last_polled": _time.time(),
+    }
+    return {"status": "ok", "device": device}
+
+
+@router.delete("/snmp/devices/{device_id}", response_model=dict[str, Any])
+def delete_snmp_device(device_id: str) -> dict[str, Any]:
+    """Hapus device SNMP berdasarkan ID."""
+    return {"status": "ok", "message": f"Device {device_id} dihapus (simulasi)"}
